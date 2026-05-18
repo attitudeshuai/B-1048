@@ -19,6 +19,15 @@
             />
           </el-select>
         </div>
+        <el-button
+          type="primary"
+          size="large"
+          :icon="Setting"
+          class="threshold-btn"
+          @click="thresholdDialogVisible = true"
+        >
+          阈值配置
+        </el-button>
       </el-header>
 
       <!-- 中间图表区域 -->
@@ -37,7 +46,11 @@
       <el-footer class="footer-section">
         <el-row :gutter="20" class="status-row">
           <el-col :span="8">
-            <el-card class="status-card temperature-card" shadow="hover">
+            <el-card
+              class="status-card temperature-card"
+              :class="{ 'card-alert': tempAlert }"
+              shadow="hover"
+            >
               <div class="status-content">
                 <div class="status-icon">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#F56C6C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -49,10 +62,22 @@
                   <div class="status-value">{{ currentTemperature }}°C</div>
                 </div>
               </div>
+              <div v-if="tempAlert" class="alert-badge">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <span>超阈值</span>
+              </div>
             </el-card>
           </el-col>
           <el-col :span="8">
-            <el-card class="status-card humidity-card" shadow="hover">
+            <el-card
+              class="status-card humidity-card"
+              :class="{ 'card-alert': humAlert }"
+              shadow="hover"
+            >
               <div class="status-content">
                 <div class="status-icon">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#409EFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -64,6 +89,14 @@
                   <div class="status-label">当前湿度</div>
                   <div class="status-value">{{ currentHumidity }}%</div>
                 </div>
+              </div>
+              <div v-if="humAlert" class="alert-badge">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <span>超阈值</span>
               </div>
             </el-card>
           </el-col>
@@ -85,78 +118,95 @@
         </el-row>
       </el-footer>
     </el-container>
+
+    <!-- 阈值配置对话框 -->
+    <ThresholdDialog
+      v-model="thresholdDialogVisible"
+      :config="thresholdConfig"
+      @save="handleThresholdSave"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Setting } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
+import ThresholdDialog from './components/ThresholdDialog.vue'
+import {
+  getThresholdConfig,
+  saveThresholdConfig,
+  isTemperatureAlert,
+  isHumidityAlert
+} from './utils/threshold'
 
-// 设备列表
 const deviceList = ref([
   { id: 'device1', name: '设备1' },
   { id: 'device2', name: '设备2' },
   { id: 'device3', name: '设备3' }
 ])
 
-// 选中的设备
 const selectedDevice = ref('device1')
 
-// 图表容器引用
 const chartContainer = ref(null)
 let chartInstance = null
 
-// 当前温湿度值
 const currentTemperature = ref(0)
 const currentHumidity = ref(0)
 
-// 模拟数据生成函数
+const thresholdDialogVisible = ref(false)
+const thresholdConfig = ref(getThresholdConfig())
+
+const tempAlert = computed(() => isTemperatureAlert(currentTemperature.value, thresholdConfig.value))
+const humAlert = computed(() => isHumidityAlert(currentHumidity.value, thresholdConfig.value))
+
+const handleThresholdSave = (newConfig) => {
+  thresholdConfig.value = newConfig
+  saveThresholdConfig(newConfig)
+  ElMessage.success('阈值配置已保存')
+}
+
 const generateMockData = (deviceId) => {
   const data = []
   const now = new Date()
-  
+
   for (let i = 9; i >= 0; i--) {
-    const time = new Date(now.getTime() - i * 60000) // 每分钟一条数据
+    const time = new Date(now.getTime() - i * 60000)
     const temperature = 20 + Math.random() * 10 + (deviceId === 'device2' ? 2 : 0) + (deviceId === 'device3' ? -2 : 0)
     const humidity = 50 + Math.random() * 20 + (deviceId === 'device2' ? 5 : 0) + (deviceId === 'device3' ? -5 : 0)
-    
+
     data.push({
       time: time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
       temperature: parseFloat(temperature.toFixed(1)),
       humidity: parseFloat(humidity.toFixed(1))
     })
   }
-  
+
   return data
 }
 
-// 初始化图表
 const initChart = () => {
   if (!chartContainer.value) return
-  
+
   chartInstance = echarts.init(chartContainer.value)
   updateChart()
-  
-  // 响应式调整
+
   window.addEventListener('resize', () => {
     chartInstance?.resize()
   })
 }
 
-// 更新图表数据
 const updateChart = () => {
   if (!chartInstance) return
-  
+
   const data = generateMockData(selectedDevice.value)
-  
-  // 更新当前值（最新一条数据）
+
   if (data.length > 0) {
     currentTemperature.value = data[data.length - 1].temperature
     currentHumidity.value = data[data.length - 1].humidity
   }
-  
+
   const option = {
     backgroundColor: 'transparent',
     grid: {
@@ -291,16 +341,14 @@ const updateChart = () => {
       }
     ]
   }
-  
+
   chartInstance.setOption(option)
 }
 
-// 设备切换处理
 const handleDeviceChange = () => {
   updateChart()
 }
 
-// 设备重启处理
 const handleRestart = () => {
   ElMessageBox.confirm(
     '确定要重启该设备吗？重启后设备将短暂离线。',
@@ -314,26 +362,20 @@ const handleRestart = () => {
   )
     .then(() => {
       ElMessage.success('设备重启指令已发送')
-      // 这里可以添加实际的重启逻辑
     })
-    .catch(() => {
-      // 用户取消操作
-    })
+    .catch(() => {})
 }
 
-// 监听设备变化
 watch(selectedDevice, () => {
   updateChart()
 })
 
-// 组件挂载
 onMounted(() => {
   nextTick(() => {
     initChart()
   })
 })
 
-// 组件卸载
 onUnmounted(() => {
   if (chartInstance) {
     chartInstance.dispose()
@@ -356,12 +398,11 @@ onUnmounted(() => {
   background: transparent;
 }
 
-/* 顶部区域 */
 .header-section {
   height: 80px !important;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   background: rgba(30, 30, 30, 0.8);
   border-bottom: 2px solid #409EFF;
   padding: 0 40px;
@@ -390,7 +431,21 @@ onUnmounted(() => {
   color: #409EFF;
 }
 
-/* 图表区域 */
+.threshold-btn {
+  height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #409EFF 0%, #667eea 100%);
+  border: none;
+  box-shadow: 0 4px 15px rgba(64, 158, 255, 0.4);
+  transition: all 0.3s ease;
+}
+
+.threshold-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(64, 158, 255, 0.6);
+}
+
 .chart-section {
   flex: 1;
   padding: 30px 40px;
@@ -434,7 +489,6 @@ onUnmounted(() => {
   min-height: 500px;
 }
 
-/* 底部区域 */
 .footer-section {
   height: 180px !important;
   padding: 20px 40px;
@@ -452,6 +506,8 @@ onUnmounted(() => {
   border: 1px solid rgba(64, 158, 255, 0.3);
   border-radius: 8px;
   transition: all 0.3s ease;
+  position: relative;
+  overflow: visible;
 }
 
 .status-card:hover {
@@ -527,6 +583,62 @@ onUnmounted(() => {
   color: #409EFF;
 }
 
+.card-alert {
+  border-color: #F56C6C !important;
+  box-shadow: 0 0 25px rgba(245, 108, 108, 0.6), 0 0 40px rgba(245, 108, 108, 0.3);
+  animation: alert-pulse 1.5s ease-in-out infinite;
+}
+
+.card-alert .status-value {
+  color: #F56C6C !important;
+  animation: value-flash 0.8s ease-in-out infinite;
+}
+
+@keyframes alert-pulse {
+  0%, 100% {
+    box-shadow: 0 0 25px rgba(245, 108, 108, 0.6), 0 0 40px rgba(245, 108, 108, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 35px rgba(245, 108, 108, 0.9), 0 0 60px rgba(245, 108, 108, 0.5);
+  }
+}
+
+@keyframes value-flash {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.alert-badge {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  background: linear-gradient(135deg, #F56C6C 0%, #ff4757 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(245, 108, 108, 0.5);
+  animation: badge-bounce 0.6s ease-in-out infinite;
+  z-index: 10;
+}
+
+@keyframes badge-bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
 .restart-btn {
   width: 100%;
   height: 60px;
@@ -548,14 +660,12 @@ onUnmounted(() => {
   transform: translateY(0);
 }
 
-/* 响应式调整 */
 @media (max-width: 1920px) {
   .chart-container {
     min-height: 400px;
   }
 }
 
-/* Element Plus 下拉选项样式覆盖 */
 :deep(.el-select-dropdown) {
   background-color: rgba(45, 45, 45, 0.95);
   border: 1px solid #409EFF;
@@ -574,7 +684,6 @@ onUnmounted(() => {
   background-color: rgba(64, 158, 255, 0.3);
 }
 
-/* 确认对话框样式 */
 :deep(.restart-dialog) {
   background-color: rgba(30, 30, 30, 0.95);
   border: 1px solid #409EFF;
