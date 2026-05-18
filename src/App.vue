@@ -3,7 +3,7 @@
     <el-container class="monitor-container">
       <!-- 顶部设备选择区域 -->
       <el-header class="header-section">
-        <div class="device-selector">
+        <div class="header-left">
           <el-select
             v-model="selectedDevice"
             placeholder="请选择设备"
@@ -18,6 +18,17 @@
               :value="device.id"
             />
           </el-select>
+        </div>
+        <div class="header-right">
+          <el-button
+            type="primary"
+            size="large"
+            :icon="Setting"
+            @click="openThresholdDialog"
+            class="threshold-btn"
+          >
+            阈值配置
+          </el-button>
         </div>
       </el-header>
 
@@ -37,24 +48,29 @@
       <el-footer class="footer-section">
         <el-row :gutter="20" class="status-row">
           <el-col :span="8">
-            <el-card class="status-card temperature-card" shadow="hover">
+            <el-card class="status-card temperature-card" :class="{ 'alert-card': isTemperatureAbnormal }" shadow="hover">
               <div class="status-content">
-                <div class="status-icon">
+                <div class="status-icon" :class="{ 'alert-icon': isTemperatureAbnormal }">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#F56C6C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"></path>
                   </svg>
                 </div>
                 <div class="status-info">
                   <div class="status-label">当前温度</div>
-                  <div class="status-value">{{ currentTemperature }}°C</div>
+                  <div class="status-value" :class="{ 'alert-value': isTemperatureAbnormal }">{{ currentTemperature }}°C</div>
+                  <div v-if="isTemperatureAbnormal" class="alert-tag">
+                    <el-tag type="danger" size="small" effect="dark">
+                      {{ temperatureAlertMsg }}
+                    </el-tag>
+                  </div>
                 </div>
               </div>
             </el-card>
           </el-col>
           <el-col :span="8">
-            <el-card class="status-card humidity-card" shadow="hover">
+            <el-card class="status-card humidity-card" :class="{ 'alert-card': isHumidityAbnormal }" shadow="hover">
               <div class="status-content">
-                <div class="status-icon">
+                <div class="status-icon" :class="{ 'alert-icon': isHumidityAbnormal }">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#409EFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M17.5 21H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path>
                     <path d="M22 10l-3-3m0 3l3-3"></path>
@@ -62,7 +78,12 @@
                 </div>
                 <div class="status-info">
                   <div class="status-label">当前湿度</div>
-                  <div class="status-value">{{ currentHumidity }}%</div>
+                  <div class="status-value" :class="{ 'alert-value': isHumidityAbnormal }">{{ currentHumidity }}%</div>
+                  <div v-if="isHumidityAbnormal" class="alert-tag">
+                    <el-tag type="danger" size="small" effect="dark">
+                      {{ humidityAlertMsg }}
+                    </el-tag>
+                  </div>
                 </div>
               </div>
             </el-card>
@@ -85,14 +106,123 @@
         </el-row>
       </el-footer>
     </el-container>
+
+    <!-- 阈值配置对话框 -->
+    <el-dialog
+      v-model="thresholdDialogVisible"
+      title="阈值配置"
+      width="500px"
+      :close-on-click-modal="false"
+      class="threshold-dialog"
+    >
+      <el-form :model="thresholdForm" label-width="100px" class="threshold-form">
+        <el-divider content-position="left">温度阈值 (°C)</el-divider>
+        <el-form-item label="上限">
+          <el-input-number
+            v-model="thresholdForm.tempMax"
+            :min="-40"
+            :max="85"
+            :step="0.5"
+            :controls="false"
+            class="full-width"
+          />
+        </el-form-item>
+        <el-form-item label="下限">
+          <el-input-number
+            v-model="thresholdForm.tempMin"
+            :min="-40"
+            :max="85"
+            :step="0.5"
+            :controls="false"
+            class="full-width"
+          />
+        </el-form-item>
+        <el-divider content-position="left">湿度阈值 (%)</el-divider>
+        <el-form-item label="上限">
+          <el-input-number
+            v-model="thresholdForm.humidityMax"
+            :min="0"
+            :max="100"
+            :step="1"
+            :controls="false"
+            class="full-width"
+          />
+        </el-form-item>
+        <el-form-item label="下限">
+          <el-input-number
+            v-model="thresholdForm.humidityMin"
+            :min="0"
+            :max="100"
+            :step="1"
+            :controls="false"
+            class="full-width"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="thresholdDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveThresholdConfig">保存配置</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Setting } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
+
+const STORAGE_KEY = 'iot_threshold_config'
+
+const defaultThreshold = {
+  tempMax: 30,
+  tempMin: 15,
+  humidityMax: 80,
+  humidityMin: 30
+}
+
+const loadThresholdConfig = () => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved) {
+      return JSON.parse(saved)
+    }
+  } catch (e) {
+    console.error('Failed to load threshold config:', e)
+  }
+  return { ...defaultThreshold }
+}
+
+const thresholdConfig = ref(loadThresholdConfig())
+
+const thresholdDialogVisible = ref(false)
+const thresholdForm = ref({ ...defaultThreshold })
+
+const openThresholdDialog = () => {
+  thresholdForm.value = { ...thresholdConfig.value }
+  thresholdDialogVisible.value = true
+}
+
+const saveThresholdConfig = () => {
+  if (thresholdForm.value.tempMin >= thresholdForm.value.tempMax) {
+    ElMessage.error('温度下限必须小于上限')
+    return
+  }
+  if (thresholdForm.value.humidityMin >= thresholdForm.value.humidityMax) {
+    ElMessage.error('湿度下限必须小于上限')
+    return
+  }
+  thresholdConfig.value = { ...thresholdForm.value }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(thresholdConfig.value))
+    ElMessage.success('阈值配置已保存')
+    thresholdDialogVisible.value = false
+  } catch (e) {
+    ElMessage.error('保存失败，请稍后重试')
+    console.error('Failed to save threshold config:', e)
+  }
+}
 
 // 设备列表
 const deviceList = ref([
@@ -111,6 +241,36 @@ let chartInstance = null
 // 当前温湿度值
 const currentTemperature = ref(0)
 const currentHumidity = ref(0)
+
+const isTemperatureAbnormal = computed(() => {
+  return currentTemperature.value > thresholdConfig.value.tempMax || 
+         currentTemperature.value < thresholdConfig.value.tempMin
+})
+
+const isHumidityAbnormal = computed(() => {
+  return currentHumidity.value > thresholdConfig.value.humidityMax || 
+         currentHumidity.value < thresholdConfig.value.humidityMin
+})
+
+const temperatureAlertMsg = computed(() => {
+  if (currentTemperature.value > thresholdConfig.value.tempMax) {
+    return `超过上限 ${thresholdConfig.value.tempMax}°C`
+  }
+  if (currentTemperature.value < thresholdConfig.value.tempMin) {
+    return `低于下限 ${thresholdConfig.value.tempMin}°C`
+  }
+  return ''
+})
+
+const humidityAlertMsg = computed(() => {
+  if (currentHumidity.value > thresholdConfig.value.humidityMax) {
+    return `超过上限 ${thresholdConfig.value.humidityMax}%`
+  }
+  if (currentHumidity.value < thresholdConfig.value.humidityMin) {
+    return `低于下限 ${thresholdConfig.value.humidityMin}%`
+  }
+  return ''
+})
 
 // 模拟数据生成函数
 const generateMockData = (deviceId) => {
@@ -361,15 +521,38 @@ onUnmounted(() => {
   height: 80px !important;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   background: rgba(30, 30, 30, 0.8);
   border-bottom: 2px solid #409EFF;
   padding: 0 40px;
 }
 
+.header-left {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+
+.header-right {
+  position: absolute;
+  right: 40px;
+}
+
 .device-selector {
   width: 100%;
   max-width: 400px;
+}
+
+.threshold-btn {
+  background: linear-gradient(135deg, #409EFF 0%, #36cfc9 100%);
+  border: none;
+  box-shadow: 0 4px 15px rgba(64, 158, 255, 0.4);
+  transition: all 0.3s ease;
+}
+
+.threshold-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(64, 158, 255, 0.6);
 }
 
 .device-select {
@@ -586,5 +769,111 @@ onUnmounted(() => {
 
 :deep(.restart-dialog .el-message-box__content) {
   color: #909399;
+}
+
+/* 告警高亮样式 */
+.alert-card {
+  border: 2px solid #F56C6C !important;
+  box-shadow: 0 0 20px rgba(245, 108, 108, 0.5) !important;
+  animation: alertPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes alertPulse {
+  0%, 100% {
+    box-shadow: 0 0 20px rgba(245, 108, 108, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 40px rgba(245, 108, 108, 0.8);
+  }
+}
+
+.alert-icon {
+  animation: iconShake 0.5s ease-in-out infinite;
+}
+
+@keyframes iconShake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.alert-value {
+  color: #F56C6C !important;
+  animation: valueBlink 1s ease-in-out infinite;
+}
+
+@keyframes valueBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+.alert-tag {
+  margin-top: 8px;
+}
+
+/* 阈值配置对话框样式 */
+:deep(.threshold-dialog) {
+  --el-dialog-bg-color: rgba(30, 30, 30, 0.95);
+}
+
+:deep(.threshold-dialog .el-dialog__header) {
+  border-bottom: 1px solid rgba(64, 158, 255, 0.3);
+}
+
+:deep(.threshold-dialog .el-dialog__title) {
+  color: #E4E7ED;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+:deep(.threshold-dialog .el-dialog__body) {
+  color: #E4E7ED;
+}
+
+:deep(.threshold-form .el-form-item__label) {
+  color: #909399;
+}
+
+:deep(.threshold-form .el-input-number) {
+  width: 100%;
+}
+
+:deep(.threshold-form .el-input-number .el-input__wrapper) {
+  background-color: rgba(45, 45, 45, 0.9);
+  border: 1px solid rgba(64, 158, 255, 0.3);
+  box-shadow: none;
+}
+
+:deep(.threshold-form .el-input-number .el-input__inner) {
+  color: #E4E7ED;
+}
+
+:deep(.threshold-form .el-divider__text) {
+  background-color: rgba(30, 30, 30, 0.95);
+  color: #409EFF;
+  font-weight: 600;
+}
+
+:deep(.threshold-form .el-divider) {
+  --el-border-color: rgba(64, 158, 255, 0.2);
+}
+
+:deep(.threshold-dialog .el-dialog__footer) {
+  border-top: 1px solid rgba(64, 158, 255, 0.3);
+  padding-top: 20px;
+}
+
+.full-width {
+  width: 100%;
 }
 </style>
