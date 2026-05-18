@@ -1,7 +1,6 @@
 <template>
   <div class="iot-monitor">
     <el-container class="monitor-container">
-      <!-- 顶部设备选择区域 -->
       <el-header class="header-section">
         <div class="device-selector">
           <el-select
@@ -19,9 +18,15 @@
             />
           </el-select>
         </div>
+        <el-button
+          type="primary"
+          :icon="Setting"
+          circle
+          class="settings-btn"
+          @click="openDrawer"
+        />
       </el-header>
 
-      <!-- 中间图表区域 -->
       <el-main class="chart-section">
         <el-card class="chart-card" shadow="hover">
           <template #header>
@@ -33,11 +38,14 @@
         </el-card>
       </el-main>
 
-      <!-- 底部状态和控制区域 -->
       <el-footer class="footer-section">
         <el-row :gutter="20" class="status-row">
           <el-col :span="8">
-            <el-card class="status-card temperature-card" shadow="hover">
+            <el-card
+              class="status-card temperature-card"
+              :class="{ 'threshold-exceeded': isTempExceeded }"
+              shadow="hover"
+            >
               <div class="status-content">
                 <div class="status-icon">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#F56C6C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -47,12 +55,20 @@
                 <div class="status-info">
                   <div class="status-label">当前温度</div>
                   <div class="status-value">{{ currentTemperature }}°C</div>
+                  <div v-if="isTempExceeded" class="threshold-warning">
+                    <el-icon><WarningFilled /></el-icon>
+                    <span>{{ tempWarningText }}</span>
+                  </div>
                 </div>
               </div>
             </el-card>
           </el-col>
           <el-col :span="8">
-            <el-card class="status-card humidity-card" shadow="hover">
+            <el-card
+              class="status-card humidity-card"
+              :class="{ 'threshold-exceeded': isHumidityExceeded }"
+              shadow="hover"
+            >
               <div class="status-content">
                 <div class="status-icon">
                   <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#409EFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -63,6 +79,10 @@
                 <div class="status-info">
                   <div class="status-label">当前湿度</div>
                   <div class="status-value">{{ currentHumidity }}%</div>
+                  <div v-if="isHumidityExceeded" class="threshold-warning">
+                    <el-icon><WarningFilled /></el-icon>
+                    <span>{{ humidityWarningText }}</span>
+                  </div>
                 </div>
               </div>
             </el-card>
@@ -85,40 +105,166 @@
         </el-row>
       </el-footer>
     </el-container>
+
+    <el-drawer
+      v-model="drawerVisible"
+      title="阈值配置"
+      direction="rtl"
+      size="380px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-position="top" class="threshold-form">
+        <el-divider content-position="left">温度阈值</el-divider>
+        <el-form-item label="温度上限 (°C)">
+          <el-input-number
+            v-model="draftThresholds.tempMax"
+            :min="-50"
+            :max="150"
+            :precision="1"
+            :step="0.5"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="温度下限 (°C)">
+          <el-input-number
+            v-model="draftThresholds.tempMin"
+            :min="-50"
+            :max="150"
+            :precision="1"
+            :step="0.5"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-divider content-position="left">湿度阈值</el-divider>
+        <el-form-item label="湿度上限 (%)">
+          <el-input-number
+            v-model="draftThresholds.humidityMax"
+            :min="0"
+            :max="100"
+            :precision="1"
+            :step="0.5"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="湿度下限 (%)">
+          <el-input-number
+            v-model="draftThresholds.humidityMin"
+            :min="0"
+            :max="100"
+            :precision="1"
+            :step="0.5"
+            controls-position="right"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resetThresholds">恢复默认</el-button>
+        <el-button type="primary" @click="saveThresholds">保存配置</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Setting, WarningFilled } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
 
-// 设备列表
+const STORAGE_KEY = 'iot-threshold-config'
+
+const DEFAULT_THRESHOLDS = {
+  tempMax: 30,
+  tempMin: 10,
+  humidityMax: 80,
+  humidityMin: 30
+}
+
+const loadThresholds = () => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved) {
+      return { ...DEFAULT_THRESHOLDS, ...JSON.parse(saved) }
+    }
+  } catch (e) {}
+  return { ...DEFAULT_THRESHOLDS }
+}
+
+const activeThresholds = reactive(loadThresholds())
+
+const draftThresholds = reactive({ ...activeThresholds })
+
+const drawerVisible = ref(false)
+
+const isTempExceeded = computed(() => {
+  return currentTemperature.value > activeThresholds.tempMax || currentTemperature.value < activeThresholds.tempMin
+})
+
+const isHumidityExceeded = computed(() => {
+  return currentHumidity.value > activeThresholds.humidityMax || currentHumidity.value < activeThresholds.humidityMin
+})
+
+const tempWarningText = computed(() => {
+  if (currentTemperature.value > activeThresholds.tempMax) return `超过上限 ${activeThresholds.tempMax}°C`
+  if (currentTemperature.value < activeThresholds.tempMin) return `低于下限 ${activeThresholds.tempMin}°C`
+  return ''
+})
+
+const humidityWarningText = computed(() => {
+  if (currentHumidity.value > activeThresholds.humidityMax) return `超过上限 ${activeThresholds.humidityMax}%`
+  if (currentHumidity.value < activeThresholds.humidityMin) return `低于下限 ${activeThresholds.humidityMin}%`
+  return ''
+})
+
+const openDrawer = () => {
+  Object.assign(draftThresholds, activeThresholds)
+  drawerVisible.value = true
+}
+
+const saveThresholds = () => {
+  if (draftThresholds.tempMin >= draftThresholds.tempMax) {
+    ElMessage.warning('温度下限必须小于上限')
+    return
+  }
+  if (draftThresholds.humidityMin >= draftThresholds.humidityMax) {
+    ElMessage.warning('湿度下限必须小于上限')
+    return
+  }
+  Object.assign(activeThresholds, draftThresholds)
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...activeThresholds }))
+  ElMessage.success('阈值配置已保存')
+  drawerVisible.value = false
+  updateChart()
+}
+
+const resetThresholds = () => {
+  Object.assign(draftThresholds, DEFAULT_THRESHOLDS)
+}
+
 const deviceList = ref([
   { id: 'device1', name: '设备1' },
   { id: 'device2', name: '设备2' },
   { id: 'device3', name: '设备3' }
 ])
 
-// 选中的设备
 const selectedDevice = ref('device1')
 
-// 图表容器引用
 const chartContainer = ref(null)
 let chartInstance = null
 
-// 当前温湿度值
 const currentTemperature = ref(0)
 const currentHumidity = ref(0)
 
-// 模拟数据生成函数
 const generateMockData = (deviceId) => {
   const data = []
   const now = new Date()
   
   for (let i = 9; i >= 0; i--) {
-    const time = new Date(now.getTime() - i * 60000) // 每分钟一条数据
+    const time = new Date(now.getTime() - i * 60000)
     const temperature = 20 + Math.random() * 10 + (deviceId === 'device2' ? 2 : 0) + (deviceId === 'device3' ? -2 : 0)
     const humidity = 50 + Math.random() * 20 + (deviceId === 'device2' ? 5 : 0) + (deviceId === 'device3' ? -5 : 0)
     
@@ -132,26 +278,22 @@ const generateMockData = (deviceId) => {
   return data
 }
 
-// 初始化图表
 const initChart = () => {
   if (!chartContainer.value) return
   
   chartInstance = echarts.init(chartContainer.value)
   updateChart()
   
-  // 响应式调整
   window.addEventListener('resize', () => {
     chartInstance?.resize()
   })
 }
 
-// 更新图表数据
 const updateChart = () => {
   if (!chartInstance) return
   
   const data = generateMockData(selectedDevice.value)
   
-  // 更新当前值（最新一条数据）
   if (data.length > 0) {
     currentTemperature.value = data[data.length - 1].temperature
     currentHumidity.value = data[data.length - 1].humidity
@@ -260,6 +402,34 @@ const updateChart = () => {
               { offset: 1, color: 'rgba(64, 158, 255, 0.05)' }
             ]
           }
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: {
+            type: 'dashed',
+            width: 2
+          },
+          data: [
+            {
+              yAxis: activeThresholds.tempMax,
+              lineStyle: { color: '#F56C6C' },
+              label: {
+                formatter: `温度上限 ${activeThresholds.tempMax}°C`,
+                color: '#F56C6C',
+                fontSize: 11
+              }
+            },
+            {
+              yAxis: activeThresholds.tempMin,
+              lineStyle: { color: '#E6A23C' },
+              label: {
+                formatter: `温度下限 ${activeThresholds.tempMin}°C`,
+                color: '#E6A23C',
+                fontSize: 11
+              }
+            }
+          ]
         }
       },
       {
@@ -287,20 +457,46 @@ const updateChart = () => {
               { offset: 1, color: 'rgba(103, 194, 58, 0.05)' }
             ]
           }
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: {
+            type: 'dashed',
+            width: 2
+          },
+          data: [
+            {
+              yAxis: activeThresholds.humidityMax,
+              lineStyle: { color: '#F56C6C' },
+              label: {
+                formatter: `湿度上限 ${activeThresholds.humidityMax}%`,
+                color: '#F56C6C',
+                fontSize: 11
+              }
+            },
+            {
+              yAxis: activeThresholds.humidityMin,
+              lineStyle: { color: '#E6A23C' },
+              label: {
+                formatter: `湿度下限 ${activeThresholds.humidityMin}%`,
+                color: '#E6A23C',
+                fontSize: 11
+              }
+            }
+          ]
         }
       }
     ]
   }
   
-  chartInstance.setOption(option)
+  chartInstance.setOption(option, true)
 }
 
-// 设备切换处理
 const handleDeviceChange = () => {
   updateChart()
 }
 
-// 设备重启处理
 const handleRestart = () => {
   ElMessageBox.confirm(
     '确定要重启该设备吗？重启后设备将短暂离线。',
@@ -314,26 +510,20 @@ const handleRestart = () => {
   )
     .then(() => {
       ElMessage.success('设备重启指令已发送')
-      // 这里可以添加实际的重启逻辑
     })
-    .catch(() => {
-      // 用户取消操作
-    })
+    .catch(() => {})
 }
 
-// 监听设备变化
 watch(selectedDevice, () => {
   updateChart()
 })
 
-// 组件挂载
 onMounted(() => {
   nextTick(() => {
     initChart()
   })
 })
 
-// 组件卸载
 onUnmounted(() => {
   if (chartInstance) {
     chartInstance.dispose()
@@ -356,12 +546,12 @@ onUnmounted(() => {
   background: transparent;
 }
 
-/* 顶部区域 */
 .header-section {
   height: 80px !important;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 20px;
   background: rgba(30, 30, 30, 0.8);
   border-bottom: 2px solid #409EFF;
   padding: 0 40px;
@@ -390,7 +580,16 @@ onUnmounted(() => {
   color: #409EFF;
 }
 
-/* 图表区域 */
+.settings-btn {
+  background: rgba(64, 158, 255, 0.15);
+  border: 1px solid #409EFF;
+  flex-shrink: 0;
+}
+
+.settings-btn:hover {
+  background: rgba(64, 158, 255, 0.3);
+}
+
 .chart-section {
   flex: 1;
   padding: 30px 40px;
@@ -434,7 +633,6 @@ onUnmounted(() => {
   min-height: 500px;
 }
 
-/* 底部区域 */
 .footer-section {
   height: 180px !important;
   padding: 20px 40px;
@@ -527,6 +725,40 @@ onUnmounted(() => {
   color: #409EFF;
 }
 
+.threshold-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #F56C6C;
+  animation: warning-pulse 1.5s ease-in-out infinite;
+}
+
+.threshold-warning .el-icon {
+  font-size: 14px;
+}
+
+.status-card.threshold-exceeded {
+  border-color: #F56C6C !important;
+  box-shadow: 0 0 20px rgba(245, 108, 108, 0.5) !important;
+  animation: card-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes warning-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes card-pulse {
+  0%, 100% {
+    box-shadow: 0 0 20px rgba(245, 108, 108, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 35px rgba(245, 108, 108, 0.8);
+  }
+}
+
 .restart-btn {
   width: 100%;
   height: 60px;
@@ -548,14 +780,21 @@ onUnmounted(() => {
   transform: translateY(0);
 }
 
-/* 响应式调整 */
+.threshold-form :deep(.el-divider__text) {
+  color: #E4E7ED;
+  font-weight: 600;
+}
+
+.threshold-form :deep(.el-form-item__label) {
+  color: #C0C4CC;
+}
+
 @media (max-width: 1920px) {
   .chart-container {
     min-height: 400px;
   }
 }
 
-/* Element Plus 下拉选项样式覆盖 */
 :deep(.el-select-dropdown) {
   background-color: rgba(45, 45, 45, 0.95);
   border: 1px solid #409EFF;
@@ -574,7 +813,6 @@ onUnmounted(() => {
   background-color: rgba(64, 158, 255, 0.3);
 }
 
-/* 确认对话框样式 */
 :deep(.restart-dialog) {
   background-color: rgba(30, 30, 30, 0.95);
   border: 1px solid #409EFF;
